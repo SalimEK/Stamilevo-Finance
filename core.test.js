@@ -394,3 +394,46 @@ test('automatic carryover survives a cycle without new income',()=>{
  assert.equal(C.carryoverForCycle(s,'2027-01-27'),40000);
  assert.equal(C.carryoverForCycle(s,'2027-02-27'),40000);
 });
+
+test('unbudgeted opening cash does not silently fund unpaid bills',()=>{
+ const s=setup('2027-01-10');s.accounts[0].opening=128500;s.accounts[2].opening=200000;
+ s.settings.savingsTarget=80000;s.budgetPeriods['2026-12-27']={carryover:28500};
+ tx(s,{type:'income',date:'2026-12-27',amount:375000});
+ tx(s,{type:'transfer',amount:64500,toAccountId:'saving'});
+ tx(s,{fixed:true,amount:92300,categoryId:'home'});
+ C.upsertBill(s,{id:'future',name:'Future',amount:33500,currency:'USD',day:20,start:'2027-01-20',mode:'manual',categoryId:'home',accountId:'cash'});
+ tx(s,{amount:237700,categoryId:'home'});tx(s,{amount:74500,accountId:'saving'});
+ const d=C.derive(s);
+ assert.equal(d.spendableCash,109000);assert.equal(d.cycleCashRemaining,9000);
+ assert.equal(d.billFundsCovered,9000);assert.equal(d.cashNeededForBills,24500);
+ assert.equal(d.savingsContributed,-10000);assert.equal(d.allowanceRemaining,-114500);assert.equal(d.available,0);
+});
+
+test('cycle overview reconciles a matrix of normal, short, depleted and old-savings scenarios',()=>{
+ let checked=0;
+ for(const income of [180000,375000,500000])for(const target of [0,80000])for(const remainingCash of [0,9000,65000])for(const draw of [0,20000,74500]){
+  const s=setup('2027-01-10'),carry=28500,paid=92300,due=33500,deposit=Math.min(64500,income+carry-paid),outside=100000;
+  s.accounts[0].opening=carry+outside;s.accounts[2].opening=200000;
+  s.settings.savingsTarget=target;s.budgetPeriods['2026-12-27']={carryover:carry};s.budgets={home:168000};
+  tx(s,{type:'income',date:'2026-12-27',amount:income});
+  if(deposit)tx(s,{type:'transfer',amount:deposit,toAccountId:'saving'});
+  tx(s,{fixed:true,amount:paid,categoryId:'home'});
+  C.upsertBill(s,{id:'due',name:'Due',amount:due,currency:'USD',day:20,start:'2027-01-20',mode:'manual',categoryId:'home',accountId:'cash'});
+  const cashSpent=Math.max(0,income+carry-paid-deposit-remainingCash);
+  if(cashSpent)tx(s,{amount:cashSpent,categoryId:'home'});
+  if(draw)tx(s,{amount:draw,accountId:'saving',categoryId:'other'});
+  const d=C.derive(s),funds=income+carry,net=deposit-draw,used=Math.max(target,net),spent=cashSpent+draw,actual=paid+spent,allowance=Math.max(0,funds-paid-due-used),cycleCash=funds-actual-net,cash=outside+funds-paid-deposit-cashSpent,remaining=Math.max(0,Math.min(cycleCash,cash)),covered=Math.min(due,remaining);
+  const expected={totalFunds:funds,totalBills:paid+due,totalExpenseBudget:paid+due+allowance,savingsContributed:net,savingsRemaining:Math.max(0,target-net),spendingAllowance:allowance,flexibleSpent:spent,allowanceRemaining:allowance-spent,expenses:actual,cycleCashRemaining:cycleCash,cycleCashAvailable:remaining,billFundsCovered:covered,cashNeededForBills:due-covered,available:Math.max(0,Math.min(funds-actual-due-used,cash-due-Math.max(0,target-net)))};
+  for(const [k,v] of Object.entries(expected))assert.equal(d[k],v,'case '+checked+': '+k);
+  assert.equal(d.reserveBreakdown.reduce((n,x)=>n+x.amount,0),d.categoryReserve.reserveUsed);
+  assert.equal(d.categoryReserve.allocatedSpent+d.categoryReserve.reserveUsed,spent);
+  assert.equal(C.validateState(s),true);checked++;
+ }
+ assert.equal(checked,54);
+});
+test('second salary funds allocations without inventing an overspending warning or changing limits',()=>{
+ const s=setup('2027-01-10');s.settings.savingsTarget=20000;s.settings.expectedIncome=200000;s.budgets={groceries:110000};s.budgetPeriods['2026-12-27']={carryover:0};
+ tx(s,{date:'2026-12-27',type:'income',amount:100000});C.upsertBill(s,{id:'future',name:'Future',amount:20000,currency:'USD',day:20,start:'2027-01-20',mode:'manual',categoryId:'home',accountId:'cash'});
+ let d=C.derive(s);assert.equal(d.spendingAllowance,60000);assert.equal(d.categoryReserve.overAllocated,50000);assert.equal(d.flexibleSpent,0);assert.equal(d.available,60000);
+ tx(s,{type:'income',amount:50000});d=C.derive(s);assert.equal(d.income,150000);assert.equal(d.spendingAllowance,110000);assert.equal(d.categoryReserve.overAllocated,0);assert.deepEqual(s.budgets,{groceries:110000});assert.equal(d.flexibleSpent,0);
+});

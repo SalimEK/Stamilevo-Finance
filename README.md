@@ -267,3 +267,9 @@ Keep the approved Home and account-list layout unchanged. On mobile scrolling sc
 - Actual incoming savings transfers, direct savings-funded payments, income and reimbursements use the same net-savings logic in Budget and Insights. Withdrawals can make net savings negative without creating income. Carryover moved to savings is separate.
 - Paid bills and fully covered obligations, savings progress, overspending and unallocated reserve usage have independent status colors. Expand Unallocated to distinguish over-budget categories from expenses without a budget. The allowance and reserve are not additional spending caps.
 - Previous payday cycles are accessible without changing today's records. Older category limits and recurring-bill workflows are retained.
+
+### Build 103 — 1.0.102
+
+- When available spending is depleted or an obligation needs attention, the Budget headline shows allowance overspending, unpaid bills and the actual additional cash needed to pay them. If remaining bills are funded, the headline says so instead of treating the entire outstanding amount as a cash shortage. Ordinary healthy cycles retain the clean headline.
+
+- Bill funding is limited to remaining funds in this cycle and actual eligible cash, not unrelated opening balances. The partially covered amount is displayed explicitly.

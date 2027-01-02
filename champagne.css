@@ -500,3 +500,11 @@ body[data-page="home"] #nav .add-icon,body[data-page="accounts"]:has(.pf-account
 .pf-view .budget-alloc-pair .budget-metric:last-child{position:relative}
 .pf-view button.budget-reserve-toggle:after{content:'';position:absolute;inset:0;cursor:pointer}
 .pf-view .budget-cycle p{font-size:10px!important}
+
+/* Build 103: the headline explains a zero available balance when action is needed. */
+.pf-view .budget-hero-alerts{display:grid;gap:4px;border-top:1px solid #d9cbb8;padding-top:6px;margin-top:2px}
+.pf-view .budget-hero-alert-row{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--ink);font-size:12px;line-height:1.25}
+.pf-view .budget-hero-alert-row b{white-space:nowrap;font-size:13px}
+.pf-view .budget-hero-alert-row.v-negative{color:#b92c3e!important}
+.pf-view .budget-hero-zero .large-amount{color:#b92c3e!important}
+.pf-view .budget-hero-attention .hero-bottom{margin-top:2px}

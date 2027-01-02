@@ -214,3 +214,21 @@ test('monthly spending estimates expose the allowance, allocated total and unall
  assert.throws(()=>categoryAllocationBalance(115600,{groceries:Number.MAX_SAFE_INTEGER,fuel:1}));
  assert.doesNotMatch(render('budget',s,{privacy:true}),/data-allocation-total|\$1,200/);
 });
+
+test('depleted headline distinguishes overspending, unpaid bills and the actual cash needed',async()=>{
+ const C=await import('./core.js'),s=C.createState();s.demo=true;s.settings.demoDate='2027-01-10';s.settings.savingsTarget=80000;
+ s.accounts=[{id:'bank',name:'Bank',currency:'USD',opening:28500,kind:'checking'},{id:'saving',name:'Savings',currency:'USD',opening:200000,kind:'savings'}];s.budgetPeriods['2026-12-27']={carryover:28500};
+ const tx=x=>C.addTransaction(s,{date:'2027-01-10',type:'expense',accountId:'bank',currency:'USD',categoryId:'groceries',...x});
+ tx({type:'income',date:'2026-12-27',amount:375000});tx({type:'transfer',amount:64500,toAccountId:'saving'});
+ tx({type:'expense',fixed:true,amount:92300});C.upsertBill(s,{id:'utility',name:'Utility',amount:33500,currency:'USD',start:'2027-01-20',day:20,mode:'manual',categoryId:'home',accountId:'bank'});
+ tx({amount:197700});tx({accountId:'saving',amount:74500});
+ let h=render('budget',s);assert.match(h,/Overspent<\/span><b>\$745/);assert.match(h,/Bills still to pay<\/span><b>\$335/);assert.match(h,/Bill funding<\/span><b>Covered/);
+ tx({amount:40000});h=render('budget',s);
+ assert.match(h,/Overspent<\/span><b>\$1,145/);assert.match(h,/Bills still to pay<\/span><b>\$335/);assert.match(h,/Cash needed for bills<\/span><b>\$245/);assert.match(h,/Already covered<\/span><b>\$90/);assert.match(h,/Old savings used<\/span><b>\$100/);
+ assert.doesNotMatch(render('budget',s,{privacy:true}),/\$1,145|\$245|budget-hero-alert-row/);
+});
+
+test('zero available because savings are underfunded is not falsely displayed as overspending',()=>{
+ const s=createState();s.demo=true;s.settings.demoDate='2027-01-10';s.settings.savingsTarget=80000;s.accounts=[{id:'bank',name:'Bank',currency:'USD',opening:0,kind:'checking'}];
+ const h=render('budget',s);assert.match(h,/Cash needed for savings<\/span><b>\$800/);assert.doesNotMatch(h,/Overspent<\/span>/);
+});

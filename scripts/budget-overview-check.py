@@ -2,11 +2,11 @@
 import os, re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
-url=os.environ.get('FINANCE_TEST_URL','http://127.0.0.1:4204/finance102/')
+url=os.environ.get('FINANCE_TEST_URL','http://127.0.0.1:4204/finance103/')
 out=Path(os.environ.get('BUDGET_SCREENSHOT_DIR','/tmp'))
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/tmp/chromium'),headless=True,args=['--no-sandbox','--disable-gpu','--disable-dev-shm-usage'])
- pg=b.new_page(viewport={'width':430,'height':932},device_scale_factor=2,is_mobile=True,has_touch=True)
+ pg=b.new_page(viewport={'width':int(os.environ.get('BUDGET_TEST_WIDTH','430')),'height':932},device_scale_factor=2,is_mobile=True,has_touch=True)
  errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
  pg.goto(url)
  pg.get_by_role('button',name='Settings',exact=True).click()
@@ -66,8 +66,47 @@ with sync_playwright() as pw:
  expect(pg.get_by_text(re.compile(r'[-−]\$100 net saved'))).to_be_visible()
  expect(pg.get_by_text('$900 to save',exact=True)).to_be_visible()
  expect(pg.get_by_text('$745 over',exact=True).first).to_be_visible()
- pg.screenshot(path=str(out/'budget-depleted-actual.png'))
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Overspent$745')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Bills still to pay$335')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Covered')
+ pg.screenshot(path=str(out/'budget-depleted-covered.png'))
+ result=pg.evaluate("""async()=>{const C=await import('./core.js'),k='personal-finance.v1.demo',wrapper=JSON.parse(localStorage.getItem(k)),s=wrapper.state;
+ C.addTransaction(s,{date:'2027-01-10',type:'expense',currency:'USD',categoryId:'home',accountId:'bank',amount:40000});const d=C.derive(s);localStorage.setItem(k,JSON.stringify(wrapper));return {available:d.available,over:d.allowanceRemaining,unpaid:d.remainingBills,needed:d.cashNeededForBills};}""")
+ assert result==dict(available=0,over=-114500,unpaid=33500,needed=24500),result
+ pg.reload();pg.locator('#nav [data-route="budget"]').click()
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Overspent$1,145')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Bills still to pay$335')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Cash needed for bills$245')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Old savings used$100')
+ pg.screenshot(path=str(out/'budget-depleted-uncovered.png'))
  assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ # Partial savings depletion: same baseline, no change to income, bills or target.
+ pg.evaluate(async_setup)
+ result=pg.evaluate("""async()=>{const C=await import('./core.js'),k='personal-finance.v1.demo',wrapper=JSON.parse(localStorage.getItem(k)),s=wrapper.state;
+ const tx=(accountId,amount)=>C.addTransaction(s,{date:'2027-01-10',type:'expense',currency:'USD',categoryId:'home',accountId,amount});
+ tx('bank',124300);tx('saving',20000);const d=C.derive(s);localStorage.setItem(k,JSON.stringify(wrapper));return {available:d.available,over:d.allowanceRemaining,unpaid:d.remainingBills,needed:d.cashNeededForBills,saved:d.savingsContributed,toSave:d.savingsRemaining};}""")
+ assert result==dict(available=0,over=-69000,unpaid=33500,needed=33500,saved=44500,toSave=35500),result
+ pg.reload();pg.locator('#nav [data-route="budget"]').click()
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Overspent$690')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Cash needed for bills$335')
+ expect(pg.locator('.budget-hero-alerts')).not_to_contain_text('Old savings used')
+ expect(pg.get_by_text('$445 net saved',exact=True)).to_be_visible()
+ expect(pg.get_by_text('$355 to save',exact=True)).to_be_visible()
+ pg.screenshot(path=str(out/'budget-partial-savings-used.png'))
+ # Salim's exact sequence: use every dollar of spending-account cash first,
+ # including the money reserved for bills, then current savings, then old savings.
+ pg.evaluate(async_setup)
+ outcome=pg.evaluate("""async()=>{const C=await import('./core.js'),k='personal-finance.v1.demo',wrapper=JSON.parse(localStorage.getItem(k)),s=wrapper.state;
+ const tx=(accountId,amount)=>C.addTransaction(s,{date:'2027-01-10',type:'expense',currency:'USD',categoryId:'home',accountId,amount});
+ tx('bank',124300);const empty=C.derive(s);if(empty.spendableCash!==0||empty.savingsContributed!==64500)throw Error('Spending accounts not depleted first');
+ tx('saving',64500);const monthEmpty=C.derive(s);if(monthEmpty.savingsContributed!==0)throw Error('Current savings not depleted');
+ tx('saving',10000);const d=C.derive(s);localStorage.setItem(k,JSON.stringify(wrapper));return {available:d.available,over:d.allowanceRemaining,unpaid:d.remainingBills,needed:d.cashNeededForBills,netSavings:d.savingsContributed,expenses:d.expenses};}""")
+ assert outcome==dict(available=0,over=-123500,unpaid=33500,needed=33500,netSavings=-10000,expenses=413500),outcome
+ pg.reload();pg.locator('#nav [data-route="budget"]').click()
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Overspent$1,235')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Cash needed for bills$335')
+ expect(pg.locator('.budget-hero-alerts')).to_contain_text('Old savings used$100')
+ pg.screenshot(path=str(out/'budget-all-cash-depleted.png'))
  assert not errors,errors
  print('Budget edit, cycle navigation, expanded reserve, reconciled data and negative savings all verified.')
  b.close()
