@@ -71,10 +71,11 @@ with sync_playwright() as p:
         assert after['payday']==26
         for key in ['expectedIncome','savingsTarget']: assert after[key]==before[key]
         expand('pay-cycle').get_by_role('button',name='Open Budget',exact=True).click()
+        page.locator('[data-edit-plan]').click()
         assert page.locator('[data-plan-form] [name=payday]').count()==0
         assert page.locator('[data-plan-form] [name=expectedIncome]').count()==0
         page.locator('[data-plan-form] [name=savingsTarget]').fill('500')
-        page.get_by_role('button',name='Save monthly plan',exact=True).click()
+        page.get_by_role('button',name='Save plan',exact=True).click()
         assert page.evaluate("JSON.parse(localStorage.getItem('personal-finance.v1.demo')).state.settings.payday")==26
         page.locator('#nav [data-route="home"]').click()
         page.get_by_role('button',name='Settings',exact=True).click()

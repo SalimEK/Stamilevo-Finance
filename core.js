@@ -960,9 +960,9 @@ export function carryoverForCycle(s,start){
  if((s.settings.carryover??0)>0)return s.settings.carryover; // preserve a legacy manual seed until next plan save
  const anchor=Object.keys(s.budgetPeriods??{}).filter(k=>k<start&&s.budgetPeriods[k].carryover!==undefined).sort().at(-1);
  if(!anchor&&s.demo)return 0; // preserve existing demo's approved starting example
- const previousEnd=shiftDate(start,-1);
- let cycle=cycleFor(anchor||previousEnd,s.settings.payday),amount=anchor?s.budgetPeriods[anchor].carryover:0;
- if(!anchor&&!s.transactions.some(t=>t.type==='income'&&inRange(t.date,cycle.start,cycle.end)))return 0;
+ const firstIncome=s.transactions.filter(t=>t.type==='income'&&t.date<start).map(t=>t.date).sort()[0];
+ if(!anchor&&!firstIncome)return 0;
+ let cycle=cycleFor(anchor||firstIncome,s.settings.payday),amount=anchor?s.budgetPeriods[anchor].carryover:0;
  while(cycle.start<start){
   const previous=derive(s,cycle.end,{carryoverOverride:amount,skipPrior:true});
   // Old unpaid scheduled bills remain in the next cycle. Carry their cash
@@ -971,6 +971,32 @@ export function carryoverForCycle(s,start){
   cycle=cycleFor(cycle.next,s.settings.payday);
  }
  return int(amount,'Carryover');
+}
+// Shared across Budget and Insights: actual net flows into savings/reserve,
+// excluding carryover moved to savings and balance/FX adjustments.
+export function savingsMovements(s,current){
+  const savingsAccount=id=>['savings','reserve'].includes(s.accounts.find(a=>a.id===id)?.kind);
+  const saves=current.transactions.filter(t=>t.type==='transfer');
+  // Transfers into protected accounts are savings by destination, not a manual checkbox.
+  // Carryover transfers are accounted for separately. Direct expenses/refunds and
+  // income in protected accounts count too, including split payments. Negative
+  // net savings deliberately exposes use of previous cycles' savings.
+  const contributionTotal=sum(saves.filter(t=>!t.carryoverSavings&&!savingsAccount(t.accountId)&&savingsAccount(t.toAccountId)).map(postedUSD));
+  const withdrawals=sum(saves.filter(t=>savingsAccount(t.accountId)&&!savingsAccount(t.toAccountId)).map(postedUSD));
+  const directIncome=sum(current.transactions.filter(t=>t.type==='income'&&savingsAccount(t.accountId)).map(postedUSD));
+  const directSavingsExpenses=sum(current.allocationRows.filter(a=>savingsAccount(a.accountId)).map(a=>a.type==='refund'?-a.usdMinor:a.usdMinor));
+  // Cash change crossing the savings boundary is an additional movement of
+  // cash (the reported expense already excludes the change).
+  let changeMovement=0;
+  for(const t of current.transactions.filter(t=>t.type==='expense'&&t.cashChange)){
+    const from=savingsAccount(t.accountId),to=savingsAccount(t.cashChange.accountId);
+    if(from===to)continue;
+    const amount=usdValue(t.cashChange.tenderedAmount-t.amount,t.currency,t.fx);
+    changeMovement+=to?amount:-amount;
+  }
+
+  const net=int(contributionTotal-withdrawals+directIncome-directSavingsExpenses+changeMovement,'Net savings',true);
+  return {net,contributions:contributionTotal+directIncome+Math.max(0,-directSavingsExpenses)+Math.max(0,changeMovement),withdrawals:withdrawals+Math.max(0,directSavingsExpenses)+Math.max(0,-changeMovement),directSavingsExpenses};
 }
 export function derive(s,date=stateDate(s),options={}){
   const cycle=cycleFor(date,s.settings.payday),current=spendingReport(s,{start:cycle.start,end:date});
@@ -995,13 +1021,10 @@ export function derive(s,date=stateDate(s),options={}){
   const billReserveRemaining=Math.max(remainingBills,plannedBillLeft);
   const additionalBillReserve=billReserveRemaining-remainingBills;
   const savingsTarget=plan.savingsTarget??s.settings.savingsTarget??0;
-  // Count only actual movements into savings/reserve from outside that group.
-  // Transfers within savings never count again; withdrawals offset this cycle's contributions.
-  const savingsAccount=id=>['savings','reserve'].includes(s.accounts.find(a=>a.id===id)?.kind);
   const saves=current.transactions.filter(t=>t.type==='transfer');
-  const contributionTotal=sum(saves.filter(t=>t.savingsContribution&&!savingsAccount(t.accountId)&&savingsAccount(t.toAccountId)).map(postedUSD));
-  const withdrawals=sum(saves.filter(t=>savingsAccount(t.accountId)&&!savingsAccount(t.toAccountId)).map(postedUSD));
-  const savingsContributed=Math.max(0,contributionTotal-withdrawals);
+  const savingsAccount=id=>['savings','reserve'].includes(s.accounts.find(a=>a.id===id)?.kind);
+  const savingsFlow=savingsMovements(s,current),savingsContributed=savingsFlow.net;
+  const contributionTotal=savingsFlow.contributions,withdrawals=savingsFlow.withdrawals,directSavingsExpenses=savingsFlow.directSavingsExpenses;
   const savingsRemaining=Math.max(0,savingsTarget-savingsContributed);
   const expectedIncome=plan.expectedIncome??s.settings.expectedIncome??0;
   const carryoverGross=options.carryoverOverride??carryoverForCycle(s,cycle.start),carryoverMoved=sum(saves.filter(t=>t.carryoverSavings&&!savingsAccount(t.accountId)&&savingsAccount(t.toAccountId)).map(postedUSD)),carryover=carryoverGross-carryoverMoved,buffer=0;
@@ -1015,6 +1038,16 @@ export function derive(s,date=stateDate(s),options={}){
   const allowanceRemaining=spendingAllowance-flexibleSpent;
   const effectiveSpendingLimit=spendingAllowance;
   const reserve=categoryReserve(spendingAllowance,budgets,categories);
+  const reserveBreakdown=categories.flatMap(c=>{
+    const spent=Math.max(0,c.spent),configured=Object.hasOwn(budgets,c.id);
+    const amount=configured?Math.max(0,spent-budgets[c.id]):spent;
+    return amount?[{id:c.id,name:c.name,amount,kind:configured?'over':'unbudgeted'}]:[];
+  });
+  const totalFunds=int(current.income+carryover,'Total funds',true);
+  const totalBills=int(fixedSpent+remainingBills,'Bills this cycle',true);
+  const totalExpenseBudget=int(totalBills+spendingAllowance,'Expense budget',true);
+  const overdueBills=sum(unpaid.filter(o=>o.status==='overdue'||o.status==='failed').map(o=>o.usdMinor));
+
   const effectiveSpendingRemaining=effectiveSpendingLimit-flexibleSpent;
   const accounts=accountBalances(s,date);
   let spendableCash=0;const unknownFXAccounts=[];
@@ -1027,7 +1060,12 @@ export function derive(s,date=stateDate(s),options={}){
   // The total cannot be asserted when a nonzero spendable balance lacks a valuation rate.
   const cashAfterReservations=cashKnown?spendableCash-billReserveRemaining-savingsRemaining-buffer:null;
   const available=cashKnown?Math.max(0,Math.min(cashPlan,cashAfterReservations)):null;
-  return {cycle,today:date,income:current.income,expectedIncome,carryover,carryoverGross,carryoverMoved,expenses:current.expenses,grossExpenses:current.grossExpenses,refunds:current.refunds,reimbursements:current.reimbursements,remainingBills,fixedBillsRemaining,variableBillsRemaining,confirmedBills,billReserveRemaining,additionalBillReserve,fixedSpent,spendingAllowance,allowanceRemaining,allowanceBeforeSpending,effectiveSpendingLimit,effectiveSpendingRemaining,plannedBillsTotal:spendingPlan.plannedBills,explicitSpendingLimit:spendingPlan.explicit,categoryAllocated:spendingPlan.categoryAllocated,categoryReserve:reserve,possibleUnlinkedBills,savingsTarget,savingsContributed,savingsRemaining,available,cashPlan,cashKnown,unknownFXAccounts,spendableCash:cashKnown?spendableCash:null,cashAfterReservations,deficit:cashKnown?Math.max(0,-Math.min(cashPlan,cashAfterReservations)):null,budgetConfigured,flexibleBudget,flexibleSpent,flexibleRemaining,priorExpenses:previous.expenses,priorKnown,priorFlexibleSpent:previous.flexibleSpent,categories,accounts,bills,unassigned:expectedIncome+carryover-current.expenses+flexibleSpent-billReserveRemaining-savingsUsed-flexibleBudget-buffer};
+  const cashNeededForBills=cashKnown?Math.max(0,remainingBills-Math.max(0,spendableCash)):null;
+  const savingsCashShortfall=cashKnown?Math.max(0,savingsRemaining-Math.max(0,spendableCash-remainingBills)):null;
+  const savingsPlanShortfall=Math.max(0,savingsRemaining>0?-cashPlan:0);
+  const savingsStatus=savingsRemaining===0?'complete':(savingsCashShortfall>0||savingsPlanShortfall>0||(date===cycle.end&&date<stateDate(s))?'shortfall':'in-progress');
+
+  return {cycle,today:date,totalFunds,totalBills,totalExpenseBudget,overdueBills,cashNeededForBills,savingsCashShortfall,savingsStatus,reserveBreakdown,savingsUsed,contributionTotal,withdrawals,directSavingsExpenses,income:current.income,expectedIncome,carryover,carryoverGross,carryoverMoved,expenses:current.expenses,grossExpenses:current.grossExpenses,refunds:current.refunds,reimbursements:current.reimbursements,remainingBills,fixedBillsRemaining,variableBillsRemaining,confirmedBills,billReserveRemaining,additionalBillReserve,fixedSpent,spendingAllowance,allowanceRemaining,allowanceBeforeSpending,effectiveSpendingLimit,effectiveSpendingRemaining,plannedBillsTotal:spendingPlan.plannedBills,explicitSpendingLimit:spendingPlan.explicit,categoryAllocated:spendingPlan.categoryAllocated,categoryReserve:reserve,possibleUnlinkedBills,savingsTarget,savingsContributed,savingsRemaining,available,cashPlan,cashKnown,unknownFXAccounts,spendableCash:cashKnown?spendableCash:null,cashAfterReservations,deficit:cashKnown?Math.max(0,-Math.min(cashPlan,cashAfterReservations)):null,budgetConfigured,flexibleBudget,flexibleSpent,flexibleRemaining,priorExpenses:previous.expenses,priorKnown,priorFlexibleSpent:previous.flexibleSpent,categories,accounts,bills,unassigned:expectedIncome+carryover-current.expenses+flexibleSpent-billReserveRemaining-savingsUsed-flexibleBudget-buffer};
 }
 
 // Editing a recurrence takes effect prospectively; stable past occurrences are snapshots.

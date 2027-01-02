@@ -69,7 +69,7 @@ test('Activity following today moves to new month, but explicitly selected histo
 });
 test('unknown current cash valuation is explicit in budget and dashboard; unset limits distinct',()=>{
  const state=createState();state.accounts=[{id:'lb',name:'LBP cash',currency:'LBP',opening:89500}];
- const budget=render('budget',state);assert.match(budget,/class="v-value">—/);assert.match(budget,/Available spending is unknown/);assert.match(budget,/Estimated spending allowance/);assert.match(budget,/No prior records/);
+ const budget=render('budget',state);assert.match(budget,/class="large-amount">—/);assert.match(budget,/Available spending is unknown/);assert.match(budget,/Spending allowance/);assert.match(budget,/No prior records/);
  const dashboard=render('dashboard',state);assert.match(dashboard,/Available to spend<\/p><strong>—/);assert.match(dashboard,/Available spending is unknown/);
 });
 
@@ -164,24 +164,25 @@ test('calendar marks the current date independently from selection and privacy',
 test('budget removes obsolete settings and keeps amounts hidden in privacy mode',()=>{
  const s=demoState();s.settings.flexibleSpendingLimit=80000;s.settings.plannedBillsTotal=160000;s.settings.buffer=10000;
  const html=render('budget',s);
- assert.match(html,/Monthly spending plan/);assert.doesNotMatch(html,/name="(?:plannedBillsTotal|flexibleSpendingLimit|buffer|expectedIncome)"|Advanced plan settings/);
- assert.match(html,/Spending allowance remaining<\/p><strong[^>]*>\$934/);
- assert.match(html,/Recurring bills →/);assert.match(html,/Carryover \(USD\)/);
+ assert.match(html,/data-edit-plan/);assert.doesNotMatch(html,/data-plan-form|name="(?:plannedBillsTotal|flexibleSpendingLimit|buffer|expectedIncome)"|Advanced plan settings/);
+ assert.match(html,/class="large-amount">\$934/);
+ assert.match(html,/Manage bills →/);assert.match(html,/Carryover<\/span><b>\$0/);
  assert.doesNotMatch(render('budget',s,{privacy:true}),/name="carryover"|\$934/);
 });
 
-test('Budget overview heading precedes cycle summary in both privacy modes',()=>{
- for(const privacy of [false,true])assert.match(render('budget',demoState(),{privacy}),/<h2>Budget overview<\/h2><p>27 Dec – 26 Jan 2027<\/p>/);
+test('Budget cycle selector precedes overview heading in both privacy modes',()=>{
+ for(const privacy of [false,true])assert.match(render('budget',demoState(),{privacy}),/<b>27 Dec – 26 Jan 2027<\/b>[\s\S]*?<h2>Budget overview<\/h2>/);
 });
 
 test('monthly plan shows all calculated totals, preserves old manual overrides and scope',()=>{
  const s=demoState(),html=render('budget',s);
- assert.match(html,/data-plan-income>\$3,200/);
- assert.match(html,/data-plan-confirmed>\$1,250/);
- assert.match(html,/data-plan-variable>\$144/);
- assert.match(html,/Desired savings \(USD\)/);
- assert.match(html,/data-plan-preview-amount[^>]*>\$1,156/);
- assert.match(html,/aria-valuetext="\$222 spent, \$934 remaining"/);
+ assert.match(html,/Income received<\/span><b>\$3,200/);
+ assert.match(html,/Bills this cycle<\/span><b>\$1,394/);
+ assert.match(html,/Fixed unpaid \$350 · Variable unpaid \$144/);
+ assert.match(html,/Savings target<\/span><b>\$650/);
+ assert.match(html,/Spending allowance<\/span><b>\$1,156/);
+ assert.match(html,/\$222 spent<\/span><span>\$934 left/);
+ assert.doesNotMatch(html,/data-plan-form/);
  const f=new FormData();f.set('savingsTarget','650');f.set('carryover','100');
  const plan=readMonthlyPlan(f);assert.deepEqual(plan,{savingsTarget:65000,carryover:10000});
  applyMonthlyPlan(s,'2026-12-27',plan,'ongoing');assert.equal(s.settings.carryover,0);assert.equal(s.budgetPeriods['2026-12-27'].carryover,10000);assert.equal(s.settings.expectedIncome,320000);
@@ -192,9 +193,9 @@ test('monthly plan updates confirmed bills and allowance when actual bills are p
  const s=demoState();
  addTransaction(s,{date:'2026-12-28',type:'expense',accountId:'cash',currency:'USD',amount:1000,fixed:true,categoryId:'bills'});
  s.budgetPeriods['2026-12-27'].budgets.groceries+=5000;
- let html=render('budget',s);assert.match(html,/data-plan-confirmed>\$1,260/);assert.match(html,/data-plan-variable>\$144/);assert.match(html,/data-plan-preview-amount[^>]*>\$1,146/);
+ let html=render('budget',s);assert.match(html,/Bills this cycle<\/span><b>\$1,404/);assert.match(html,/Variable unpaid \$144/);assert.match(html,/Spending allowance<\/span><b>\$1,146/);
  s.settings.plannedBillsTotal=150000;s.settings.flexibleSpendingLimit=0;html=render('budget',s);
- assert.doesNotMatch(html,/name="(?:plannedBillsTotal|flexibleSpendingLimit)"/);assert.match(html,/class="v-value">\$924/);
+ assert.doesNotMatch(html,/name="(?:plannedBillsTotal|flexibleSpendingLimit)"/);assert.match(html,/class="large-amount">\$924/);
 });
 test('variable estimates are distinguished on the calendar and bill list',()=>{
  const s=demoState(),html=render('activity',s,{selectedDate:'2027-01-05'});
@@ -205,7 +206,7 @@ test('variable estimates are distinguished on the calendar and bill list',()=>{
 test('monthly spending estimates expose the allowance, allocated total and unallocated remainder',()=>{
  const s=demoState(),html=render('budget',s);
  assert.match(html,/Monthly spending estimates/);assert.match(html,/data-allocation-total>\$1,200/);assert.match(html,/data-allocation-balance class="v-negative">-\$88/);
- assert.match(html,/data-plan-allocation-warning[^>]*>Plan shortfall \$88/);assert.match(html,/data-plan-category-total>\$1,200/);assert.match(html,/data-plan-reserve-amount[^>]*>\$0/);assert.match(html,/aria-valuetext="\$44 spent, \$44 over"/);assert.match(html,/data-category-estimate-remaining[^>]*>\$307 remaining/);
+ assert.match(html,/Category allocations exceed the allowance by \$44/);assert.match(html,/Allocated<\/span><b>\$1,200/);assert.match(html,/Unallocated <span aria-hidden="true">⌄<\/span><\/button><b>\$0/);assert.match(html,/\$44 used<\/span><span class="v-negative">\$44 over/);assert.match(html,/data-reserve-toggle/);assert.match(html,/data-category-estimate-remaining[^>]*>\$307 remaining/);
  assert.deepEqual(categoryAllocationBalance(115600,{groceries:35000,fuel:20000,other:30000}),{allocated:85000,remaining:30600});
  assert.deepEqual(categoryAllocationBalance(115600,{groceries:40000,fuel:20000,other:30000}),{allocated:90000,remaining:25600});
  assert.deepEqual(categoryAllocationBalance(115600,{groceries:0}),{allocated:0,remaining:115600});

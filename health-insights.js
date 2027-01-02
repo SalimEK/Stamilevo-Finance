@@ -32,10 +32,8 @@ export function netWorthHistory(s,date,count=6,accountId=''){
 }
 export function savingsActivity(s,start,end){
  const r=C.spendingReport(s,{start,end});
- const transfers=r.transactions.filter(t=>t.type==='transfer');
- const contributions=add(transfers.filter(t=>t.savingsContribution&&!savingsAccount(s,t.accountId)&&savingsAccount(s,t.toAccountId)).map(C.usdMinor));
- const withdrawals=add(transfers.filter(t=>savingsAccount(s,t.accountId)&&!savingsAccount(s,t.toAccountId)).map(C.usdMinor));
- return {start,end,income:r.income,netSpend:r.expenses,surplus:r.net,rate:r.income>0?r.net/r.income*100:null,contributions,withdrawals,netContributions:contributions-withdrawals,hasRecords:r.transactions.length>0};
+ const movements=C.savingsMovements(s,r),contributions=movements.contributions,withdrawals=movements.withdrawals;
+ return {start,end,income:r.income,netSpend:r.expenses,surplus:r.net,rate:r.income>0?r.net/r.income*100:null,contributions,withdrawals,netContributions:movements.net,hasRecords:r.transactions.length>0};
 }
 export function savingsHistory(s,date,count=6){
  const earliest=firstRecorded(s),current=C.cycleFor(date,s.settings.payday),points=[];

@@ -108,7 +108,8 @@ test('strict backup validation, duplicate payments and malformed date integrity'
 });
 test('actual account balances cap spendable cash and budget deficit is explicit',()=>{
  const s=setup();tx(s,{type:'income',amount:100000});bill(s);s.settings.savingsTarget=10000;s.budgets.groceries=100000;
- tx(s,{type:'transfer',amount:60000,toAccountId:'saving'});
+ s.accounts.push({id:'held',name:'Held',currency:'USD',opening:0,kind:'checking',includeInSpendable:false});
+ tx(s,{type:'transfer',amount:60000,toAccountId:'held'});
  let d=C.derive(s);assert.equal(d.available,10000);assert.equal(d.cashAfterReservations,10000);
  tx(s,{amount:15000});d=C.derive(s);assert.equal(d.available,0);assert.ok(d.deficit>0);
 });
@@ -355,4 +356,41 @@ test('carryover carries cash for unpaid prior bills without reserving the same f
  bill(s,{id:'rent',start:'2026-12-28',day:28,amount:20000});tx(s,{date:'2026-12-29',amount:30000});
  assert.equal(C.carryoverForCycle(s,'2027-01-27'),70000);
  const d=C.derive(s);assert.equal(d.carryover,70000);assert.equal(d.remainingBills,40000);assert.equal(d.available,30000);
+});
+
+test('budget overview reconciles the cycle, tracks automatic savings and old savings spent',()=>{
+ const s=setup('2027-01-10');s.accounts[0].opening=28500;s.accounts[2].opening=200000;
+ s.settings.savingsTarget=80000;s.budgetPeriods['2026-12-27']={carryover:28500};
+ s.budgets={fuel:21000,groceries:50000,home:97000};
+ tx(s,{type:'income',date:'2026-12-27',amount:375000});
+ tx(s,{type:'transfer',amount:64500,toAccountId:'saving'});
+ tx(s,{fixed:true,amount:92300,categoryId:'home'});
+ for(const [id,amount,day,amountType] of [['fixed',18700,15,'fixed'],['variable',14800,18,'variable']])
+   C.upsertBill(s,{id,name:id,amount,currency:'USD',day,start:'2027-01-'+day,amountType,categoryId:'home',accountId:'cash',mode:'manual'});
+ tx(s,{amount:26400,categoryId:'fuel'});tx(s,{amount:52300});tx(s,{amount:42500,categoryId:'home'});tx(s,{amount:1200,categoryId:'other'});
+ let d=C.derive(s);
+ assert.equal(d.totalFunds,403500);assert.equal(d.totalBills,125800);assert.equal(d.totalExpenseBudget,323500);
+ assert.equal(d.spendingAllowance,197700);assert.equal(d.available,75300);assert.equal(d.savingsContributed,64500);assert.equal(d.savingsStatus,'in-progress');
+ assert.equal(d.categoryReserve.reserveUsed,8900);assert.equal(d.reserveBreakdown.reduce((a,x)=>a+x.amount,0),8900);
+ tx(s,{amount:75300,categoryId:'home'});tx(s,{amount:20000,accountId:'saving',categoryId:'home'});
+ d=C.derive(s);assert.equal(d.available,0);assert.equal(d.savingsContributed,44500);assert.equal(d.allowanceRemaining,-20000);assert.equal(d.savingsStatus,'shortfall');
+ tx(s,{amount:44500,accountId:'saving',categoryId:'home'});assert.equal(C.derive(s).savingsContributed,0);
+ tx(s,{amount:10000,accountId:'saving',categoryId:'home'});d=C.derive(s);
+ assert.equal(d.savingsContributed,-10000);assert.equal(d.savingsRemaining,90000);assert.equal(d.allowanceRemaining,-74500);assert.equal(d.deficit,74500);assert.equal(d.expenses,364500);
+ assert.equal(C.validateState(s),true);
+});
+test('a withdrawal from old savings is not income; a bill paid from savings consumes its existing reservation',()=>{
+ const s=setup('2026-12-28');s.accounts[2].opening=100000;s.settings.savingsTarget=20000;tx(s,{type:'income',amount:100000});bill(s);
+ const before=C.derive(s);C.payOccurrence(s,'rent@2026-12-28',{accountId:'saving'});
+ const after=C.derive(s);assert.equal(after.savingsContributed,-20000);assert.equal(after.remainingBills,0);assert.equal(after.fixedSpent,20000);
+ assert.equal(after.spendingAllowance,before.spendingAllowance);assert.equal(after.income,before.income);
+ tx(s,{type:'transfer',amount:5000,accountId:'saving',toAccountId:'cash'});const next=C.derive(s);assert.equal(next.savingsContributed,-25000);assert.equal(next.income,100000);assert.equal(next.expenses,20000);
+});
+
+test('automatic carryover survives a cycle without new income',()=>{
+ const s=setup('2027-02-28');s.demo=false;
+ tx(s,{type:'income',date:'2026-12-28',amount:50000});
+ tx(s,{date:'2026-12-28',amount:10000});
+ assert.equal(C.carryoverForCycle(s,'2027-01-27'),40000);
+ assert.equal(C.carryoverForCycle(s,'2027-02-27'),40000);
 });

@@ -260,3 +260,10 @@ Keep the approved Home and account-list layout unchanged. On mobile scrolling sc
 - Category estimates are envelopes rather than a second global cap; unallocated money covers category overages and unestimated expenses. Warn before saving over-budget transactions and flag only uncovered reserve shortages in the concise plan.
 - Carryover is shown in the main plan and rolls actual unused funds forward, with a separate transfer to savings. Forecast income moves to Insights. Legacy caps, manual aggregate bill reserves and buffers are no longer applied; old data remains intact.
 - Final allowance uses two cards and three progress bars; one scope control replaces advanced settings.
+
+### Build 102 — 1.0.101
+
+- Budget overview now follows the agreed income, bills, savings, allowance and total expenditure order beneath the Home-style available-to-spend card. The gold Edit plan button reveals the cycle settings rather than duplicating the overview.
+- Actual incoming savings transfers, direct savings-funded payments, income and reimbursements use the same net-savings logic in Budget and Insights. Withdrawals can make net savings negative without creating income. Carryover moved to savings is separate.
+- Paid bills and fully covered obligations, savings progress, overspending and unallocated reserve usage have independent status colors. Expand Unallocated to distinguish over-budget categories from expenses without a budget. The allowance and reserve are not additional spending caps.
+- Previous payday cycles are accessible without changing today's records. Older category limits and recurring-bill workflows are retained.

@@ -45,7 +45,7 @@ const displayTransaction=(t,ctx)=>{
  return '<div class="v-list-item"><div class="v-row"><strong class="v-wrap">'+e(label)+'</strong><strong class="v-number '+(t.type==='income'||t.type==='refund'?'v-positive':t.type==='expense'?'v-negative':'')+'">'+e(prefix+am)+'</strong></div><div class="v-row"><span class="v-muted v-wrap">'+e(descr||kind)+'</span>'+'<span class="v-transaction-actions">'+favouriteStar(ctx.state,t)+btn('View / edit','data-edit-entry="'+e(t.id)+'"','v-quiet')+'</span></div>'+ (t.allocations?.length?'<div class="v-split-detail">'+(matchedAmount!==t.amount?'<small>Total transaction: '+e(fmtCurrency(t.amount,t.currency,ctx))+'</small>':'')+(matchedCats||C.transactionAllocations(t)).map(a=>'<p>'+e(nameOf(ctx.state.categories,a.categoryId,'Category')+(a.subcategory?' · '+a.subcategory:''))+' <strong>'+e(fmtCurrency(a.amount,t.currency,ctx))+'</strong></p>').join('')+'</div>':'')+(t.payments?.length&&matchedAmount!==t.amount?'<small>Total expense: '+e(fmtCurrency(t.amount,t.currency,ctx))+' · Category shares are proportional.</small>':'')+(t.payments?.length?'<p>Payments: '+t.payments.map(p=>e(nameOf(ctx.state.accounts,p.accountId,'Account')+' '+fmtCurrency(p.amount,ctx.state.accounts.find(a=>a.id===p.accountId)?.currency||t.currency,ctx))).join(' · ')+'</p>':'')+(t.tipAmount?'<p>Tip included: '+e(fmtCurrency(t.tipAmount,t.currency,ctx))+'</p>':'')+(t.cashChange?'<p>Cash tendered '+e(fmtCurrency(t.cashChange.tenderedAmount,t.currency,ctx))+' · Change '+e(fmtCurrency(t.cashChange.receivedAmount,ctx.state.accounts.find(a=>a.id===t.cashChange.accountId)?.currency||t.cashChange.receivingCurrency||'LBP',ctx))+' → '+e(nameOf(ctx.state.accounts,t.cashChange.accountId,'Account'))+'</p>':'')+(transactionTags(ctx.state,t).length?'<div class="v-tx-tags">'+transactionTags(ctx.state,t).map(tag=>'<span># '+e(tag)+'</span>').join('')+'</div>':'')+(t.note?'<p>'+e(t.note)+'</p>':'')+'</div>';
 };
 const model={categoryHistory:{},search:{query:'',type:'all',account:'',limit:50,privacy:null},activity:{day:null,month:null,filter:'all'},trends:{period:'cycle',count:12,basis:'elapsed',category:'',account:'',payee:'',subcategory:'',group:'category'},lastDemo:null};
-function setup(ctx){const date=ctx.date||C.today();if(model.lastDate&&model.activity.day===model.lastDate&&model.lastDate!==date){model.activity.day=date;model.activity.month=monthStart(date)}model.lastDate=date;if(model.lastDemo!==ctx.state.demo||!model.activity.day){model.activity={day:date,month:monthStart(date),filter:'all'};model.search={query:'',type:'all',account:'',limit:50,privacy:null};model.trends={period:'cycle',count:12,basis:'elapsed',category:'',account:'',payee:'',subcategory:'',group:'category'};model.lastDemo=ctx.state.demo;model.categoryHistory={};editingBill=null;revealBudget=false;visualPeriod="cycle";reportFilter=null;reportError=""}return date}
+function setup(ctx){const date=ctx.date||C.today();if(model.lastDate&&model.activity.day===model.lastDate&&model.lastDate!==date){model.activity.day=date;model.activity.month=monthStart(date)}model.lastDate=date;if(model.lastDemo!==ctx.state.demo||!model.activity.day){model.activity={day:date,month:monthStart(date),filter:'all'};model.search={query:'',type:'all',account:'',limit:50,privacy:null};model.trends={period:'cycle',count:12,basis:'elapsed',category:'',account:'',payee:'',subcategory:'',group:'category'};model.lastDemo=ctx.state.demo;model.categoryHistory={};editingBill=null;revealBudget=false;budgetEditOpen=false;budgetCycleStart=null;visualPeriod="cycle";reportFilter=null;reportError=""}return date}
 function selectedClass(active){return active?'v-selected':''}
 function mutate(ctx,fn){const draft=clone(ctx.state);const result=fn(draft);ctx.onChange(result&&result.version?result:draft)}
 function mountError(container,error){let target=container.querySelector('[data-view-error]');if(!target){target=document.createElement('p');target.className='v-error';target.dataset.viewError='';container.prepend(target)}target.textContent=error?.message||String(error)}
@@ -257,56 +257,87 @@ function renderTrends(container,ctx,date){
  bind(container,'[data-filter]','change',(_,el)=>{f[el.dataset.filter]=el.value;if(el.dataset.filter==='category')f.subcategory='';renderTrends(container,ctx,date)});
 }
 
-let revealBudget=false;
-function renderBudget(container,ctx,date){
- const state=ctx.state,d=C.derive(state,date),s=state.settings,c=d.cycle,plan=state.budgetPeriods?.[c.start]||{};
- const values={...s,...plan};
- const carryoverAvailable=Math.max(0,d.carryover);
+let revealBudget=false,budgetEditOpen=false,budgetCycleStart=null;
+export function resetBudgetView(){budgetEditOpen=false;revealBudget=false;budgetCycleStart=null;}
+function renderBudget(container,ctx,today){
+ const state=ctx.state,s=state.settings,currentCycle=C.cycleFor(today,s.payday);
+ if(budgetCycleStart&&budgetCycleStart>currentCycle.start)budgetCycleStart=null;
+ const selected=budgetCycleStart?C.cycleFor(budgetCycleStart,s.payday):currentCycle;
+ const date=selected.start===currentCycle.start?today:selected.end;
+ const d=C.derive(state,date),c=d.cycle,plan=state.budgetPeriods?.[c.start]||{},values={...s,...plan};
+ const current=c.start===currentCycle.start,carryoverAvailable=Math.max(0,d.carryover);
  const savingsDestination=state.accounts.find(a=>!a.archived&&a.active!==false&&['savings','reserve'].includes(a.kind));
  const carrySource=state.accounts.find(a=>!a.archived&&a.active!==false&&a.includeInSpendable!==false&&!['savings','reserve'].includes(a.kind)&&a.currency==='USD')||state.accounts.find(a=>!a.archived&&a.active!==false&&a.includeInSpendable!==false&&!['savings','reserve'].includes(a.kind));
- const allocationMessage=r=>r.overAllocated?'Plan shortfall '+baseAmount(r.shortfall,ctx)+' · allocations exceed allowance':'';
- const reserveTotal=r=>Math.max(0,r.plannedUnallocated);
- const progress=(total,spent,label)=>{
-  const left=total-spent,over=left<0,percent=total>0?Math.max(0,Math.min(100,spent/total*100)):spent>0?100:0;
-  const spentLabel=baseAmount(spent,ctx),leftLabel=baseAmount(Math.abs(left),ctx)+(over?' over':'');
-  return '<div class="v-allowance-progress'+(over?' v-over':'')+'" role="progressbar" aria-label="'+e(label)+'" aria-valuemin="0" aria-valuemax="'+(ctx.privacy?1:Math.max(1,total))+'" aria-valuenow="'+(ctx.privacy?0:Math.max(0,Math.min(Math.max(1,total),spent)))+'" aria-valuetext="'+e(spentLabel+' spent, '+leftLabel+(over?'':' remaining'))+'"><i style="width:'+(ctx.privacy?0:percent)+'%" aria-hidden="true"></i><span data-progress-spent>'+e(spentLabel)+'</span><span data-progress-left>'+e(leftLabel)+'</span></div>';
- };
- const planTotal=(label,amount,attr)=>'<div class="v-plan-field"><label>'+e(label)+'<output class="v-plan-readonly" '+attr+'>'+e(baseAmount(amount,ctx))+'</output></label></div>';
+ const a=n=>e(baseAmount(n,ctx));
+ const reserve=d.categoryReserve,unallocated=Math.max(0,reserve.plannedUnallocated);
+ const remainingCaption=(remaining,normal='left')=>a(Math.abs(remaining))+' '+(remaining<0?'over':normal);
+ const percent=(spent,total)=>ctx.privacy?0:total>0?Math.max(0,Math.min(100,spent/total*100)):spent>0?100:0;
+ const line=(spent,total,status,label)=>'<div class="budget-meter '+(ctx.privacy?'budget-private':'budget-'+status)+'" role="progressbar" aria-label="'+e(label)+'" aria-valuemin="0" aria-valuemax="100"'+(ctx.privacy?' aria-valuetext="Hidden"':' aria-valuenow="'+Math.round(percent(spent,total))+'"')+'><i style="width:'+percent(spent,total)+'%"></i></div>';
+ const metric=(label,total,spent,leftText,rightText,status,extra='',rightAlert=false)=>'<div class="budget-metric"><div class="budget-metric-head"><span>'+e(label)+'</span><b>'+a(total)+'</b></div><div class="budget-stats"><span>'+leftText+'</span><span'+(rightAlert?' class="v-negative"':'')+'>'+rightText+'</span></div>'+line(spent,total,status,label)+extra+'</div>';
+ const block=content=>'<div class="budget-block">'+content+'</div>';
+ const over=d.reserveBreakdown.filter(x=>x.kind==='over').length,unbudgeted=d.reserveBreakdown.filter(x=>x.kind==='unbudgeted').length;
+ const reserveSummary=ctx.privacy?'Reserve usage hidden':[over?'<b class="v-negative">'+over+' '+(over===1?'category':'categories')+' over</b>':'',unbudgeted?unbudgeted+' unbudgeted':'',reserve.uncoveredOverspend?a(reserve.uncoveredOverspend)+' not covered':reserve.reserveUsed?'reserve covers all':''].filter(Boolean).join(' · ');
+ const reserveDetails=reserve.reserveUsed&&!ctx.privacy?'<p class="budget-reserve-summary">'+reserveSummary+'</p><div class="budget-reserve-details" hidden><div class="budget-reserve-rows">'+d.reserveBreakdown.map(x=>'<div class="budget-reserve-row"><span>'+e(x.name)+' <small>'+e(x.kind==='over'?'Over budget':'No budget set')+'</small></span><b class="'+(x.kind==='over'?'v-negative':'')+'">'+a(x.amount)+'</b></div>').join('')+'</div></div>':'';
+ const billStatus=d.overdueBills>0||d.cashNeededForBills>0?'red':'green';
+ const billNote='<p class="budget-small">Fixed unpaid '+a(d.fixedBillsRemaining)+' · Variable unpaid '+a(d.variableBillsRemaining)+'</p>'+(d.overdueBills>0?'<p class="v-negative budget-small">Overdue or failed bills: '+a(d.overdueBills)+'</p>':'')+(d.cashNeededForBills>0?'<p class="v-negative budget-small">Cash needed for unpaid bills: '+a(d.cashNeededForBills)+'</p>':'');
+ const savingsStatus=d.savingsStatus==='complete'?'green':d.savingsStatus==='shortfall'?'red':'yellow';
+ const savingsExtra=d.savingsContributed>d.savingsTarget?'<p class="budget-small">Extra saved '+a(d.savingsContributed-d.savingsTarget)+' · spending allowance adjusted</p>':d.savingsContributed<0?'<p class="budget-small v-negative">Using '+a(-d.savingsContributed)+' from previous savings</p>':d.savingsStatus==='shortfall'&&d.savingsRemaining>0?'<p class="budget-small v-negative">Savings target at risk</p>':'';
+ const allowanceStatus=d.allowanceBeforeSpending<0||d.allowanceRemaining<0?'red':'green';
+ const allocatedMetric=metric('Allocated',reserve.allocated,reserve.allocatedSpent,a(reserve.allocatedSpent)+' used',remainingCaption(reserve.allocated-reserve.allocatedSpent),'green');
+ const reserveMetric=metric('Unallocated',unallocated,reserve.reserveUsed,a(reserve.reserveUsed)+' used',remainingCaption(unallocated-reserve.reserveUsed),unallocated-reserve.reserveUsed<0?'red':'green','',unallocated-reserve.reserveUsed<0);
+ const allocWarning=reserve.overAllocated>0?'<p class="budget-small v-negative">Category allocations exceed the allowance by '+a(reserve.overAllocated)+'.</p>':'';
+ const allowanceWarning=d.allowanceBeforeSpending<0?'<p class="budget-small v-negative">Bills and savings exceed total funds by '+a(-d.allowanceBeforeSpending)+'.</p>':'';
+ const expenseLeft=d.totalExpenseBudget-d.expenses,spendPlanOver=Math.max(0,d.expenses+d.remainingBills-d.totalExpenseBudget);
+ const totalNote=d.remainingBills>0?'<p class="budget-small">Includes '+a(d.remainingBills)+' for unpaid bills</p>':'';
+ const shortfall=d.deficit>Math.max(spendPlanOver,Math.max(0,-d.allowanceBeforeSpending))?'<p class="budget-small v-negative">Shortfall '+a(d.deficit)+'. Review bills, savings and spending.</p>':'';
+ const ringPercent=ctx.privacy?0:d.spendingAllowance>0?Math.max(0,Math.min(100,Math.round(d.allowanceRemaining/d.spendingAllowance*100))):0;
+ const prev=btn('‹','data-budget-prev aria-label="Previous payday cycle"','v-secondary');
+ const next=btn('›','data-budget-next aria-label="Next payday cycle" '+(current?'disabled':''),'v-secondary');
+ const cyclePicker='<div class="budget-cycle">'+prev+'<div><b>'+e(titleDate(c.start,false)+' – '+titleDate(c.end))+'</b><p>'+(current?'Current payday cycle':'Past payday cycle')+'</p></div>'+next+'</div>';
+ const overviewHead='<div class="v-row budget-overview-title"><h2>Budget overview</h2>'+btn(budgetEditOpen?'Close plan':ctx.privacy?'Reveal plan to edit':'✎ Edit plan','data-edit-plan aria-expanded="'+budgetEditOpen+'"','v-primary budget-edit-plan')+'</div>';
+ const hero='<div class="hero budget-hero"><h2>AVAILABLE TO SPEND</h2><div><div class="large-amount">'+a(d.available)+'</div><div class="hero-caption">'+(d.cashKnown?'After bills &amp; savings':'Set currency valuation rates')+'</div></div><div class="hero-bottom"><div>Spending allowance<small>remaining</small></div><span class="budget-ring"><svg class="hero-ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19" fill="none" stroke="#d8c8b4" stroke-width="5"/><circle cx="24" cy="24" r="19" fill="none" stroke="#876027" stroke-width="5" pathLength="100" stroke-dasharray="'+ringPercent+' 100"/></svg><b>'+e(ctx.privacy?'•••':ringPercent+'%')+'</b></span></div></div>';
+ const income=block('<div class="budget-income-pair"><div><span>Income received</span><b>'+a(d.income)+'</b></div><div><span>Carryover</span><b>'+a(d.carryover)+'</b></div></div><div class="budget-income-total"><b>Total funds</b><b>'+a(d.totalFunds)+'</b></div>');
+ const bills=block(metric('Bills this cycle',d.totalBills,d.fixedSpent,a(d.fixedSpent)+' paid',a(d.remainingBills)+' due',billStatus,billNote,d.overdueBills>0||d.cashNeededForBills>0));
+ const savings=block(metric('Savings target',d.savingsTarget,d.savingsContributed,a(d.savingsContributed)+' net saved',a(d.savingsRemaining)+' to save',savingsStatus,savingsExtra,d.savingsStatus==='shortfall'));
+ const spending=block(metric('Spending allowance',d.spendingAllowance,d.flexibleSpent,a(d.flexibleSpent)+' spent',remainingCaption(d.allowanceRemaining),allowanceStatus,allowanceWarning,d.allowanceRemaining<0)+'<div class="budget-alloc-pair">'+allocatedMetric+(reserve.reserveUsed&&!ctx.privacy?reserveMetric.replace('<span>Unallocated</span>','<button class="budget-reserve-toggle" type="button" aria-expanded="false" data-reserve-toggle>Unallocated <span aria-hidden="true">⌄</span></button>'):reserveMetric)+'</div>'+reserveDetails+allocWarning);
+ const total=block(metric('Total expense budget',d.totalExpenseBudget,d.expenses,a(d.expenses)+' spent',remainingCaption(expenseLeft),expenseLeft<0||spendPlanOver>0?'red':'green',totalNote+(spendPlanOver>0?'<p class="budget-small v-negative">With unpaid bills: '+a(spendPlanOver)+' over</p>':''),expenseLeft<0));
+ const scope='<label>Apply changes to<select name="scope">'+(current?'<option value="ongoing">This and future cycles</option>':'')+'<option value="once">This cycle only</option></select></label>';
+ const canSeedCarryover=current&&(state.demo||!state.transactions.some(t=>t.date<c.start&&t.type==='income'));
+ const planHTML='<div class="budget-plan-panel"><h3>Edit plan</h3><form class="v-form" data-plan-form>'+field('Desired savings (USD)','<input name="savingsTarget" inputmode="decimal" required value="'+e(fmtInput(values.savingsTarget))+'">')+field('Carryover (USD)','<input name="carryover" inputmode="decimal" '+(canSeedCarryover?'':'readonly')+' value="'+e(fmtInput(carryoverAvailable))+'">')+'<p class="budget-small">Carryover rolls forward automatically.'+(canSeedCarryover?' Set a starting amount only if needed.':'')+'</p>'+(current&&carryoverAvailable&&savingsDestination&&carrySource?btn('Move carryover to savings →','data-carryover-savings','v-quiet'):'')+'<div class="v-row"><span>Spending allowance after changes</span><strong data-plan-preview-amount>'+a(d.spendingAllowance)+'</strong></div>'+scope+'<button class="v-primary" type="submit">Save plan</button></form></div>';
  let html=header('Budget','Plan your payday cycle and protect upcoming bills and savings first.');
- html+=card('<h2>Budget overview</h2><p>'+e(titleDate(c.start,false)+' – '+titleDate(c.end))+'</p><div class="v-value">'+e(baseAmount(d.available,ctx))+'</div><p>Available to spend today, after obligations and allocations.</p><div class="v-list-item"><p>Spending allowance remaining</p><strong class="v-value '+(!ctx.privacy&&d.allowanceRemaining<0?'v-negative':'')+'">'+e(baseAmount(d.allowanceRemaining,ctx))+'</strong><p>'+e(baseAmount(d.flexibleSpent,ctx)+' spent of '+baseAmount(d.spendingAllowance,ctx)+' allowed')+'</p></div><div class="v-grid2"><div><p>Income received</p><strong class="v-number v-positive">'+e(baseAmount(d.income,ctx))+'</strong></div><div><p>Confirmed bills</p><strong class="v-number">'+e(baseAmount(d.confirmedBills,ctx))+'</strong></div><div><p>Variable bills unpaid</p><strong class="v-number">'+e(baseAmount(d.variableBillsRemaining,ctx))+'</strong></div><div><p>Bills paid</p><strong class="v-number">'+e(baseAmount(d.fixedSpent,ctx))+'</strong></div><div><p>Savings still earmarked</p><strong class="v-number">'+e(baseAmount(d.savingsRemaining,ctx))+'</strong></div><div><p>Flexible spent</p><strong class="v-number">'+e(baseAmount(d.flexibleSpent,ctx))+'</strong></div></div>'+(d.deficit?'<p class="v-negative">Shortfall '+e(baseAmount(d.deficit,ctx))+'. Review your funds, reservations and limits.</p>':''),'v-glass');
- if(ctx.privacy&&!revealBudget){html+=card('<h2>Private mode</h2><p>Budget amounts are hidden until you explicitly choose to edit them.</p>'+btn('Reveal plan to edit','data-reveal-budget','v-primary'));container.innerHTML=html;bind(container,'[data-reveal-budget]','click',()=>{revealBudget=true;renderBudget(container,ctx,date)});return;}
- const scope='<label>Apply changes to<select name="scope"><option value="ongoing">This and future cycles</option><option value="once">This cycle only</option></select></label>';
- html+=card('<div class="v-row"><h2>Monthly spending plan</h2>'+btn('Recurring bills →','data-action="bills"','v-quiet')+'</div><form class="v-form" data-plan-form><div class="v-grid2">'+planTotal('Income received (USD)',d.income,'data-plan-income')+field('Carryover (USD)','<input name="carryover" inputmode="decimal" required value="'+e(fmtInput(carryoverAvailable))+'">')+planTotal('Confirmed bills (USD)',d.confirmedBills,'data-plan-confirmed')+planTotal('Variable bills unpaid (USD)',d.variableBillsRemaining,'data-plan-variable')+'<div class="v-plan-field" style="grid-column:1/-1">'+field('Desired savings (USD)','<input name="savingsTarget" inputmode="decimal" required value="'+e(fmtInput(values.savingsTarget))+'">')+'</div>'+'</div>'+(carryoverAvailable&&savingsDestination&&carrySource?btn('Move carryover to savings →','data-carryover-savings','v-quiet'):'')+'<p class="v-plan-caption">Carryover rolls forward automatically. Confirmed = paid bills + unpaid fixed bills.</p><div class="v-plan-preview" aria-live="polite"><div class="v-row"><span data-plan-preview-label>Estimated spending allowance</span><strong data-plan-preview-amount class="'+(d.allowanceBeforeSpending<0?'v-negative':'v-positive')+'">'+e(baseAmount(d.spendingAllowance,ctx))+'</strong></div><div data-plan-allowance-progress>'+progress(d.spendingAllowance,d.flexibleSpent,'Spending allowance')+'</div><p data-plan-preview-note hidden></p><div class="v-plan-breakdown v-plan-dual"><div class="v-plan-mini"><span>Allocated categories</span><strong data-plan-category-total>'+e(baseAmount(d.categoryReserve.allocated,ctx))+'</strong><div data-plan-category-progress>'+progress(d.categoryReserve.allocated,d.categoryReserve.allocatedSpent,'Allocated categories')+'</div></div><div class="v-plan-mini v-plan-mini-reserve"><span>Unallocated reserve</span><strong data-plan-reserve-amount class="'+(d.categoryReserve.uncoveredOverspend?'v-negative':'v-positive')+'">'+e(baseAmount(reserveTotal(d.categoryReserve),ctx))+'</strong><div data-plan-reserve-progress>'+progress(reserveTotal(d.categoryReserve),d.categoryReserve.reserveUsed,'Unallocated reserve')+'</div></div></div></div><p data-plan-allocation-warning class="'+(d.categoryReserve.shortfall?'v-error':'v-muted')+'"'+(allocationMessage(d.categoryReserve)?'':' hidden')+'>'+e(allocationMessage(d.categoryReserve))+'</p>'+scope+'<button class="v-primary" type="submit">Save monthly plan</button></form>');
+ html+=card(cyclePicker+overviewHead+(budgetEditOpen&&(!ctx.privacy||revealBudget)?planHTML:'')+hero+income+bills+savings+spending+total+shortfall,'v-glass budget-overview');
+ if(ctx.privacy&&!revealBudget){container.innerHTML=html;bind(container,'[data-edit-plan]','click',()=>{revealBudget=true;budgetEditOpen=true;renderBudget(container,ctx,today)});bindBudgetCycle();return;}
+ // Existing category editor remains unchanged until its separate review.
+ html+=card('<div class="v-row"><h2>Recurring bills</h2>'+btn('Manage bills →','data-action="bills"','v-quiet')+'</div><p>Review scheduled fixed and variable bills.</p>');
+ function bindBudgetCycle(){
+  bind(container,'[data-budget-prev]','click',()=>{if(ctx.confirmDiscard?.()===false)return;budgetCycleStart=C.cycleFor(plus(c.start,-1),s.payday).start;budgetEditOpen=false;renderBudget(container,ctx,today)});
+  bind(container,'[data-budget-next]','click',()=>{if(ctx.confirmDiscard?.()===false)return;budgetCycleStart=c.next===currentCycle.start?null:c.next;budgetEditOpen=false;renderBudget(container,ctx,today)});
+ }
  const allocation=C.categoryReserve(d.spendingAllowance,plan.budgets??state.budgets,d.categories);
  html+=card('<h2>Monthly spending estimates</h2><p>Allocate your flexible spending allowance to everyday expenses. Estimates are not bills and are not deducted twice.</p><form class="v-form" data-limits-form><div class="v-allocation-summary" aria-live="polite"><div class="v-grid2"><div><p>Spending allowance</p><strong>'+e(baseAmount(d.spendingAllowance,ctx))+'</strong></div><div><p>Allocated to categories</p><strong data-allocation-total>'+e(baseAmount(allocation.allocated,ctx))+'</strong></div></div><div class="v-row"><span class="v-muted">Unallocated reserve used</span><strong data-reserve-used>'+e(baseAmount(allocation.reserveUsed,ctx))+'</strong></div><div class="v-row v-allocation-balance"><span>Available to allocate</span><strong data-allocation-balance class="'+(allocation.remaining<0?'v-negative':'v-positive')+'">'+e(baseAmount(allocation.remaining,ctx))+'</strong></div><p data-allocation-note>'+e(allocation.remaining<0?'Your allocations and excess spending exceed the allowance.':'Enter an amount on a category below to allocate more.')+'</p></div>'+d.categories.filter(x=>(!x.archived&&x.active!==false)||x.limit||x.spent).map(x=>{const percent=x.limit?Math.max(0,Math.min(100,x.spent/x.limit*100)):x.limitConfigured&&x.spent>0?100:0;return '<div class="v-list-item" data-category-estimate-row="'+e(x.id)+'"><div class="v-row"><strong>'+e(x.name)+'</strong><span class="v-muted">'+e(baseAmount(x.spent,ctx)+' spent')+'</span></div><div class="v-track '+(x.limitConfigured&&x.spent>x.limit?'v-over':'')+'"><span style="width:'+(ctx.privacy?0:percent)+'%"></span></div><div class="v-grid2 v-estimate-row"><div><p>'+e(x.priorKnown?'Prior '+baseAmount(x.prior,ctx)+' · same day':'No prior records')+'</p><strong data-category-estimate-remaining class="'+(x.limitConfigured&&x.spent>x.limit?'v-negative':'')+'">'+e(x.limitConfigured?baseAmount(Math.abs(x.limit-x.spent),ctx)+(x.spent>x.limit?' over':' remaining'):'No estimate')+'</strong></div><label>Estimate (USD)<input data-category-limit="'+e(x.id)+'" inputmode="decimal" value="'+e(x.limitConfigured?fmtInput(x.limit):'')+'" aria-label="'+e(x.name+' estimate')+'"></label></div></div>'}).join('')+scope+'<button class="v-primary" type="submit">Save spending estimates</button></form>');
  if(!d.cashKnown)html+='<aside class="v-alert">Available spending is unknown until every nonzero spendable foreign-currency account has a valuation rate. Open All accounts to enter the rate.</aside>';
- if(d.available===0)html+= '<aside class="v-alert">No flexible spending is currently available. Record received income or review your obligations and targets.</aside>';
+
  container.innerHTML=html;
  bind(container,'[data-action="bills"]','click',()=>ctx.navigate('bills'));
- bind(container,'[data-carryover-savings]','click',()=>ctx.openEntry({type:'transfer',accountId:carrySource.id,toAccountId:savingsDestination.id,carryoverTransfer:carryoverAvailable}));
+ bind(container,'[data-carryover-savings]','click',()=>{if(ctx.confirmDiscard?.()===false)return;budgetEditOpen=false;revealBudget=false;ctx.openEntry({type:'transfer',accountId:carrySource.id,toAccountId:savingsDestination.id,carryoverTransfer:carryoverAvailable})});
+ bindBudgetCycle();
+ bind(container,'[data-reserve-toggle]','click',(_,button)=>{const detail=container.querySelector('.budget-reserve-details');if(!detail)return;detail.hidden=!detail.hidden;button.setAttribute('aria-expanded',String(!detail.hidden));button.querySelector('span').textContent=detail.hidden?'⌄':'⌃'});
+ bind(container,'[data-edit-plan]','click',()=>{if(budgetEditOpen&&ctx.confirmDiscard?.()===false)return;budgetEditOpen=!budgetEditOpen;renderBudget(container,ctx,today)});
  const planForm=container.querySelector('[data-plan-form]');
- if(planForm){
-  const refresh=()=>{
-   const label=planForm.querySelector('[data-plan-preview-label]'),amount=planForm.querySelector('[data-plan-preview-amount]'),note=planForm.querySelector('[data-plan-preview-note]'),warning=planForm.querySelector('[data-plan-allocation-warning]'),reserveAmount=planForm.querySelector('[data-plan-reserve-amount]'),reserveBar=planForm.querySelector('[data-plan-reserve-progress]'),categoryTotal=planForm.querySelector('[data-plan-category-total]'),categoryBar=planForm.querySelector('[data-plan-category-progress]'),allowanceBar=planForm.querySelector('[data-plan-allowance-progress]');
-   try{
-    const draft=clone(state),f=new FormData(planForm),next=readMonthlyPlan(f);
-    next.carryover+=d.carryoverMoved;applyMonthlyPlan(draft,c.start,next,f.get('scope'));
-    const result=C.derive(draft,date);
-    label.textContent='Estimated spending allowance';
-    categoryTotal.textContent=baseAmount(result.categoryReserve.allocated,ctx);reserveAmount.textContent=baseAmount(reserveTotal(result.categoryReserve),ctx);reserveAmount.className=result.categoryReserve.uncoveredOverspend?'v-negative':'v-positive';allowanceBar.innerHTML=progress(result.spendingAllowance,result.flexibleSpent,'Spending allowance');categoryBar.innerHTML=progress(result.categoryReserve.allocated,result.categoryReserve.allocatedSpent,'Allocated categories');reserveBar.innerHTML=progress(reserveTotal(result.categoryReserve),result.categoryReserve.reserveUsed,'Unallocated reserve');
-    warning.textContent=allocationMessage(result.categoryReserve);warning.hidden=!warning.textContent;warning.className=result.categoryReserve.shortfall?'v-error':'v-muted';
-    amount.textContent=baseAmount(result.spendingAllowance,ctx);amount.className=result.allowanceBeforeSpending<0?'v-negative':'v-positive';
-    note.textContent=[result.allowanceBeforeSpending<0?baseAmount(-result.allowanceBeforeSpending,ctx)+' shortfall before spending':'',result.carryoverMoved?'Carryover moved to savings '+baseAmount(result.carryoverMoved,ctx):''].filter(Boolean).join(' · ');note.hidden=!note.textContent;
-   }catch{
-    warning.hidden=true;categoryTotal.textContent='—';reserveAmount.textContent='—';allowanceBar.innerHTML=categoryBar.innerHTML=reserveBar.innerHTML='';label.textContent='Check plan amounts';amount.textContent='—';amount.className='';note.textContent='Enter valid nonnegative amounts to preview the plan.';note.hidden=false;
-   }
-  };
-  planForm.addEventListener('input',refresh);
-  refresh();
- }
+ const nextPlan=f=>{
+  const next={savingsTarget:nonnegative(f.get('savingsTarget'))};
+  // Migrate the legacy manual seed only when it exists. Do not freeze a
+  // calculated carryover simply because the user changes the savings target.
+  if(canSeedCarryover&&nonnegative(f.get('carryover'))!==carryoverAvailable)next.carryover=nonnegative(f.get('carryover'))+d.carryoverMoved;else if((s.carryover??0)>0&&plan.carryover===undefined)next.carryover=d.carryoverGross;
+  return next;
+ };
+ if(planForm)planForm.addEventListener('input',()=>{
+  const amount=planForm.querySelector('[data-plan-preview-amount]');
+  try{const draft=clone(state),f=new FormData(planForm);applyMonthlyPlan(draft,c.start,nextPlan(f),f.get('scope'));amount.textContent=baseAmount(C.derive(draft,date).spendingAllowance,ctx)}catch{amount.textContent='—'}
+ });
  bind(container,'[data-plan-form]','submit',(ev,form)=>{
-  ev.preventDefault();const f=new FormData(form),newPlan=readMonthlyPlan(f);newPlan.carryover+=d.carryoverMoved;
-  revealBudget=false;mutate(ctx,draft=>applyMonthlyPlan(draft,c.start,newPlan,f.get('scope')));
+  ev.preventDefault();const f=new FormData(form),newPlan=nextPlan(f);
+  revealBudget=false;budgetEditOpen=false;mutate(ctx,draft=>applyMonthlyPlan(draft,c.start,newPlan,f.get('scope')));
  });
  const readAllocations=form=>{const budgets={...(plan.budgets??state.budgets)};form.querySelectorAll('[data-category-limit]').forEach(i=>{if(!String(i.value).trim())delete budgets[i.dataset.categoryLimit];else budgets[i.dataset.categoryLimit]=nonnegative(i.value)});return budgets;};
  const limitsForm=container.querySelector('[data-limits-form]');
@@ -347,8 +378,13 @@ export function applyMonthlyPlan(draft,start,next,scope){
  draft.budgetPeriods??={};
  // The carryover seed is always specific to this cycle. Desired savings
  // is the only ongoing plan setting; historic forecast values remain intact.
- if(scope!=='once')draft.settings.savingsTarget=next.savingsTarget;
- draft.settings.carryover=0;
+ if(scope!=='once'){
+  const priorTarget=draft.settings.savingsTarget??0;
+  const earlier=[...new Set(draft.transactions.filter(t=>t.date<start).map(t=>C.cycleFor(t.date,draft.settings.payday).start))];
+  for(const prior of earlier){draft.budgetPeriods[prior]??={};if(draft.budgetPeriods[prior].savingsTarget===undefined)draft.budgetPeriods[prior].savingsTarget=priorTarget;}
+  draft.settings.savingsTarget=next.savingsTarget;
+ }
+ if(Object.hasOwn(next,'carryover'))draft.settings.carryover=0;
  draft.budgetPeriods[start]={...draft.budgetPeriods[start],...next};
 }
 function nonnegative(input,currency='USD'){if(!String(input).trim())throw new Error('Enter zero or a positive amount.');const n=C.parseMoney(input,currency);if(!Number.isInteger(n)||n<0)throw new Error('Enter zero or a positive amount.');return n}
@@ -377,7 +413,7 @@ function downloadCalendar(o,ctx){
  const url=URL.createObjectURL(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/calendar;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='bill-reminder.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 let editingBill=null;
-export function resetPrivateReveals(){revealBudget=false;editingBill=null;model.search.query='';model.search.privacy=null;}
+export function resetPrivateReveals(){budgetEditOpen=false;revealBudget=false;editingBill=null;model.search.query='';model.search.privacy=null;}
 function billRateFields(fx,codes){
  const required=C.foreignCurrencies(codes);
  return required.map(code=>field('Exchange rate ('+code+' per USD)','<input name="fx'+(required.length>1?code:'')+'" inputmode="decimal" required value="'+e(C.fxRate(fx,code)??'')+'" placeholder="Actual rate for '+e(code)+'">')).join('');

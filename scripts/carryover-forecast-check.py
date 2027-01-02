@@ -9,7 +9,7 @@ with sync_playwright() as pw:
  pg.get_by_role('button',name='Settings',exact=True).click()
  pg.locator('details[data-detail="settings:demo"] > summary').click()
  pg.get_by_role('button',name='Explore demo',exact=True).click()
- pg.locator('#nav [data-route="budget"]').click()
+ pg.locator('#nav [data-route="budget"]').click();pg.locator('[data-edit-plan]').click()
  plan=pg.locator('[data-plan-form]')
  expect(plan.locator('[name=carryover]')).to_have_value('0')
  expect(plan.locator('[data-plan-preview-amount]')).to_have_text('$1,156')
@@ -18,7 +18,7 @@ with sync_playwright() as pw:
  assert pg.get_by_text('Advanced plan settings',exact=True).count()==0
  plan.locator('[name=carryover]').fill('100')
  expect(plan.locator('[data-plan-preview-amount]')).to_have_text('$1,256')
- plan.get_by_role('button',name='Save monthly plan').click()
+ plan.get_by_role('button',name='Save plan',exact=True).click();pg.locator('[data-edit-plan]').click()
  expect(plan.locator('[name=carryover]')).to_have_value('100')
  pg.get_by_role('button',name='Move carryover to savings →',exact=True).click()
  expect(pg.locator('[name=amount]')).to_have_value('100')
@@ -26,7 +26,7 @@ with sync_playwright() as pw:
  expect(pg.get_by_text('Move carryover to savings.',exact=False)).to_be_visible()
  pg.locator('[name=amount]').fill('40')
  pg.locator('.pf-calc-save').click()
- pg.locator('#nav [data-route="budget"]').click()
+ pg.locator('#nav [data-route="budget"]').click();pg.locator('[data-edit-plan]').click()
  expect(plan.locator('[name=carryover]')).to_have_value('60')
  expect(plan.locator('[name=savingsTarget]')).to_have_value('650')
  expect(plan.locator('[data-plan-preview-amount]')).to_have_text('$1,216')
@@ -34,7 +34,7 @@ with sync_playwright() as pw:
  assert state['transactions'][-1]['carryoverSavings'] is True
  assert state['transactions'][-1]['savingsContribution'] is False
  assert state['transactions'][-1]['amount']==4000
- plan.get_by_role('button',name='Save monthly plan').click()
+ plan.get_by_role('button',name='Save plan',exact=True).click();pg.locator('[data-edit-plan]').click()
  expect(plan.locator('[name=carryover]')).to_have_value('60') # not subtracted twice
  pg.locator('[data-plan-form]').locator('..').evaluate('e=>e.scrollIntoView({block:"center"})')
  pg.wait_for_timeout(2000);pg.locator('[data-plan-form]').locator('..').screenshot(path='/tmp/finance101-final-plan.png')
@@ -47,7 +47,7 @@ with sync_playwright() as pw:
  assert pg.evaluate("JSON.parse(localStorage.getItem('personal-finance.v1.demo')).state.settings.expectedIncome")==320000
  pg.get_by_role('button',name='Save as forecast default',exact=True).click()
  assert pg.evaluate("JSON.parse(localStorage.getItem('personal-finance.v1.demo')).state.settings.expectedIncome")==350000
- pg.locator('#nav [data-route="budget"]').click()
+ pg.locator('#nav [data-route="budget"]').click();pg.locator('[data-edit-plan]').click()
  expect(plan.locator('[data-plan-preview-amount]')).to_have_text('$1,216')
  assert not errors,errors
  print('Carryover savings transfer, non-duplication, forecast scenario/default, and simplified plan passed.')
